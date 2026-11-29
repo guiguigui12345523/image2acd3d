@@ -180,7 +180,11 @@ def run_core(plan: Plan, out_path: str, fmt: str = "dwg", units: str = "mm",
         else:
             say("STL 没生成或为空——检查 STLOUT 的三步提示是否按顺序喂了")
     if plan.notes:
-        say(f"另有 {len(plan.notes)} 条命令画不出来的步骤，见步骤清单的「需要人工补」")
+        n_todo = sum(1 for n in plan.notes if "未建" in n or "人工补" in n)
+        if n_todo:
+            say(f"另有 {n_todo} 条未建特征（共 {len(plan.notes)} 条备注），见步骤清单的「备注」")
+        else:
+            say(f"备注 {len(plan.notes)} 条（特征出处/推定说明），见步骤清单的「备注」")
     if not keep_scr:
         shutil.rmtree(work, ignore_errors=True)
     return res

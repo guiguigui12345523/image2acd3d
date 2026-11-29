@@ -57,6 +57,7 @@ class Step3D:
     corner: Optional[List[float]] = None                      # box 基点 / cylinder 底面圆心
     size: List[float] = field(default_factory=list)           # box 的 lx,ly,lz
     radius: float = 0.0            # cylinder 半径
+    axis: str = "z"                # cylinder 轴向：z（默认，命令行直接造）/ x / y（要先转 UCS）
     target: str = ""               # boolean 目标体
     tool: str = ""                 # boolean 工具体
     how: str = "subtract"          # boolean: union | subtract
@@ -91,6 +92,7 @@ class Step3D:
         sz = d.get("size") or []
         s.size = [float(x) for x in sz[:3]] if isinstance(sz, (list, tuple)) else []
         s.radius = float(d.get("radius") or 0.0)
+        s.axis = str(d.get("axis") or "z").strip().lower() or "z"
         s.target = str(d.get("target") or "").strip()
         s.tool = str(d.get("tool") or "").strip()
         s.how = str(d.get("how") or "subtract").strip().lower()

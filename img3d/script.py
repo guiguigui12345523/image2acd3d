@@ -95,7 +95,19 @@ def step_lines(s: Step3D, profile_of: dict) -> List[str]:
 
     if s.op == "cylinder":
         x, y, z = (list(s.corner) + [0, 0, 0])[:3]
-        return ["_.CYLINDER", f"{_n(x)},{_n(y)},{_n(z)}", _n(s.radius), _n(s.height)]
+        ax = (s.axis or "z").lower()
+        if ax not in ("x", "y"):
+            return ["_.CYLINDER", f"{_n(x)},{_n(y)},{_n(z)}", _n(s.radius), _n(s.height)]
+        # 命令行的 CYLINDER 只能沿当前 UCS 的 Z 轴。要沿世界 X/Y 就先把 UCS 转过去：
+        # UCS 的 X→世界 Y、Y→世界 Z 时，UCS 的 Z = 世界 X（叉乘），于是：
+        #   世界 (x,y,z) → UCS (y, z, x)，高度沿 UCS Z = 世界 X。
+        if ax == "x":
+            ucs = ["_.UCS", "0,0,0", "0,1,0", "0,0,1"]
+            base = f"{_n(y)},{_n(z)},{_n(x)}"
+        else:                                       # 沿世界 Y：UCS 的 Z = 世界 Y
+            ucs = ["_.UCS", "0,0,0", "0,0,1", "1,0,0"]
+            base = f"{_n(z)},{_n(x)},{_n(y)}"
+        return ucs + ["_.CYLINDER", base, _n(s.radius), _n(s.height), "_.UCS", "_W"]
 
     if s.op == "boolean":
         if s.how == "subtract":

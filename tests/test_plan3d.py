@@ -77,7 +77,8 @@ class TestScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "a.scr")
             S.write_scr(p, path, os.path.join(d, "o.dwg"))
-            raw = open(path, "rb").read()
+            with open(path, "rb") as f:
+                raw = f.read()
             self.assertIn(b"_.REVOLVE", raw)
 
 
