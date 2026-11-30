@@ -121,6 +121,20 @@ class TestPipeline(unittest.TestCase):
         boss = next(s for s in plan.steps if s.body == "boss")
         self.assertLess(boss.corner[0], 0.0)
 
+    def test_support_height_is_auto_without_hint(self):
+        """总高不给也要能定：图上候选 132/140 → 自动取最大 140（= 验收尺寸）。"""
+        from img3d.dims import TextItem
+
+        sheet = V.recognize(self._need(self.support_path), scale=SUPPORT_K)
+        fx0, fy0, fx1, fy1 = sheet.view("front").bbox
+        texts = [TextItem(box=(fx0 + 10, fy0 + 10, fx0 + 40, fy0 + 25), text="132"),
+                 TextItem(box=(fx0 + 10, fy0 + 40, fx0 + 40, fy0 + 55), text="140")]
+        hd = T.derive_housing(sheet, texts=texts, height_hint=None)
+        self.assertAlmostEqual(hd.height, 140.0, delta=0.5)
+        self.assertEqual(hd.height_candidates, [132.0, 140.0])
+        self.assertTrue(any("取最大" in e for e in hd.evidence))
+        self.assertAlmostEqual(hd.axis_z, 140.0 - hd.boss_dia / 2, delta=0.6)
+
 
     # ------------------------------------------- 「更少人工」特征（2026-11-29 实测）
     def test_shaft_keyways_and_chamfer(self):

@@ -703,10 +703,13 @@ def derive_housing(sheet: Sheet, texts: Sequence = (), text_h: float = 0.0,
             dims.height = dims.height_candidates[0]
             dims.evidence.append(f"总高 {dims.height:.1f}（图上数字里排掉长度/宽度/内腔后只剩这一个）")
         elif dims.height_candidates:
+            # 不叫人给：总高是「零件最大的未用尺寸」，取候选里最大的那个
+            # （支座实测：候选 132/140 → 取 140，与图纸标注、与验收尺寸一致）
+            dims.height = max(dims.height_candidates)
             dims.evidence.append(
-                "总高有歧义：图上候选 "
+                f"总高 {dims.height:.1f}（图上候选 "
                 + " / ".join(f"{v:g}" for v in dims.height_candidates)
-                + "，请用 --height 指定")
+                + f"，取最大；要覆盖用 --height）")
     return dims
 
 

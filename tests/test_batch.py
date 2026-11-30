@@ -187,7 +187,15 @@ class TestHelpers(unittest.TestCase):
             hint = B.housing_hint(make_sheet())
         self.assertIn("疑似箱体", hint)
         self.assertIn("Φ138", hint)
-        self.assertIn("132 / 140", hint)
+        self.assertIn("--kind plate", hint)
+
+    def test_classify_auto_routes_to_housing(self):
+        """auto 档：看着像箱体就自己走箱体，不用再让人指定 --kind。"""
+        dims = T.HousingDims(boss_dia=138.0, cavity_len=178.0)
+        with mock.patch.object(T, "derive_housing", return_value=dims):
+            route, why = B.classify(make_sheet(), kind=B.KIND_AUTO)
+        self.assertEqual(route, B.KIND_HOUSING)
+        self.assertIn("自动判为箱体", why)
 
     def test_housing_hint_ignores_small_circles(self):
         """左视图只有 Φ22 小孔（凸台直径 < 短边 40%）时不该报箱体。"""
@@ -241,7 +249,7 @@ class TestPartsFile(unittest.TestCase):
         self.assertEqual(new.kind, "housing")
         self.assertEqual(new.height, 140)
         self.assertEqual(new.thickness, 10.0)      # 没写的沿用全局
-        self.assertEqual(opt.kind, "plate")        # 原对象不动
+        self.assertEqual(opt.kind, "auto")         # 原对象不动（默认 auto）
 
 
 # ---------------------------------------------------------------- 单件
@@ -296,7 +304,7 @@ class TestBuildPart(unittest.TestCase):
                              kind=B.KIND_HOUSING)
         r = B.build_part(self.pdf, fake_deps(make_sheet()), opt)
         self.assertEqual(r.status, B.STATUS_SKIP)
-        self.assertIn("箱体总高有歧义", r.reason)
+        self.assertIn("一个数字都没读到", r.reason)
         self.assertIn("height", r.hint)
 
     def test_calibration_failure_falls_back_to_1(self):
@@ -340,10 +348,24 @@ class TestBuildPart(unittest.TestCase):
         self.assertEqual(r.route, "")
 
     def test_spec_kind_housing_applies(self):
-        r = B.build_part(self.pdf, fake_deps(make_sheet()), self.opt,
-                         spec={"kind": "housing", "height": 140.0})
+        dims = T.HousingDims(boss_dia=100.0, boss_len=100.0, cavity_dia=80.0,
+                             cavity_len=60.0, bore_dia=50.0, height=140.0)
+        with mock.patch.object(T, "derive_housing", return_value=dims):
+            r = B.build_part(self.pdf, fake_deps(make_sheet()), self.opt,
+                             spec={"kind": "housing", "height": 140.0})
         self.assertEqual(r.route, "housing")
         self.assertEqual(r.status, B.STATUS_OK, r.reason)
+
+    def test_housing_without_texts_is_skipped_not_guessed(self):
+        """--no-vlm 拿不到内腔 Φ 时宁可跳过，也不要造一个没有内腔的箱体。"""
+        opt = B.BatchOptions(out_dir=self.opt.out_dir, scale=1.0, thickness=10.0,
+                             kind=B.KIND_HOUSING, read_text=False)
+        dims = T.HousingDims(boss_dia=100.0, boss_len=100.0, cavity_dia=0.0,
+                             cavity_len=60.0, bore_dia=50.0, height=140.0)
+        with mock.patch.object(T, "derive_housing", return_value=dims):
+            r = B.build_part(self.pdf, fake_deps(make_sheet()), opt)
+        self.assertEqual(r.status, B.STATUS_SKIP)
+        self.assertIn("内腔", r.reason)
 
 
 # ---------------------------------------------------------------- 缓存

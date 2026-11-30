@@ -364,7 +364,8 @@ def cmd_plate(args) -> int:
         for e in hd.evidence:
             print(f"  · {e}")
         if hd.height <= 0:
-            print("\n总高没有唯一答案，请用 --height 指定后重跑", file=sys.stderr)
+            print("\n箱体总高一个数字都没读到（也没有可估的视图外形），只能给 --height 重跑",
+                  file=sys.stderr)
             return 2
         print(f"  → 轴心 Y={hd.axis_y:.1f}、Z={hd.axis_z:.1f}")
         tapped, tp_notes = T.tapped_holes(sheet, hd, texts, text_h,
@@ -527,7 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tap-depth", type=float, help="螺孔钻孔深（不给就读 n×M8 ↧d / ↧dEQS）")
     p.add_argument("--housing", action="store_true",
                    help="底板之上还有卧式凸台/内腔/主孔（箱体件），参数从三视图推")
-    p.add_argument("--height", type=float, help="总高（箱体件必给：图上这个值有歧义）")
+    p.add_argument("--height", type=float, help="总高（不给就按图上候选自动取最大）")
     p.add_argument("--json", help="步骤 JSON 输出路径")
     p.add_argument("--out", help="DWG 输出路径")
     p.add_argument("--build", action="store_true", help="直接出 DWG")
@@ -545,11 +546,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-text", action="store_true", help="不让视觉模型读图上文字（沉孔深度/箱体参数会缺）")
     p.add_argument("--no-vlm", action="store_true", help="纯几何跑：不拉模型、不校准（k=1.0）")
     p.add_argument("--no-cache", action="store_true", help="不用上次的校准结果与文字读数")
-    p.add_argument("--kind", default="plate", choices=["plate", "housing"],
-                   help="三视图件按板类还是箱体做（默认板类；回转体不受影响）")
+    p.add_argument("--kind", default="auto", choices=["auto", "plate", "housing"],
+                   help="三视图件走哪条分支：auto = 看图自己判（默认）")
     p.add_argument("--housing", action="store_true", help="等于 --kind housing")
     p.add_argument("--parts", help="每件参数表 JSON：{\"零件名\": {\"kind\": \"housing\", \"height\": 140}}")
-    p.add_argument("--height", type=float, help="箱体总高（图上这个值有歧义，必须人给）")
+    p.add_argument("--height", type=float, help="箱体总高（不给就按图上候选自动取最大）")
     p.add_argument("--thickness", type=float, help="板厚（不给就从左视图等宽横带推）")
     p.add_argument("--cbore-depth", type=float, help="沉孔深度（不给就读图上的 Φnn ↧ d）")
     p.add_argument("--tap-depth", type=float, help="螺孔钻孔深（不给就读 n×M8 ↧d / ↧dEQS）")

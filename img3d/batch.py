@@ -37,6 +37,7 @@ STATUS_OK = "ok"
 STATUS_SKIP = "skip"
 STATUS_FAIL = "fail"
 
+KIND_AUTO = "auto"
 KIND_PLATE = "plate"
 KIND_HOUSING = "housing"
 KINDS = (KIND_PLATE, KIND_HOUSING)
@@ -54,8 +55,8 @@ class BatchOptions:
     recurse: bool = False
     scale: Optional[float] = None          # None = 自动校准（要视觉模型）
     layer: str = "轮廓线"
-    kind: str = KIND_PLATE                 # 三视图件按板类还是箱体做
-    height: Optional[float] = None         # 箱体总高：图上有歧义，必须人给
+    kind: str = KIND_AUTO                  # auto = 看图自己判板类/箱体；也可强制 plate / housing
+    height: Optional[float] = None         # 箱体总高：不给就按图上候选自动定（取最大）
     thickness: Optional[float] = None      # 板厚：不给就从左视图等宽横带推
     cbore_depth: Optional[float] = None    # 沉孔深度：不给就读图上的「Φnn ↧ d」
     tap_depth: Optional[float] = None      # 螺孔钻孔深：不给就读「n×M8 ↧d / ↧dEQS」
@@ -166,13 +167,22 @@ def stl_bbox(path: str) -> Tuple[int, Tuple[float, float, float]]:
     return (n, (max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)))
 
 
-def classify(sheet, kind: str = KIND_PLATE) -> Tuple[Optional[str], str]:
-    """这条图该走哪条分支：('revolve'|'plate'|'housing'|None, 理由)。"""
+def classify(sheet, kind: str = KIND_AUTO) -> Tuple[Optional[str], str]:
+    """这条图该走哪条分支：('revolve'|'plate'|'housing'|None, 理由)。
+
+    `kind="auto"`（默认）时自己判：左视图有大圆（凸台）+ 主视图有横向孔环（内腔）
+    + 大圆够大 → 箱体件；否则按板类。判据见 `housing_signal()`。
+    """
     if sheet is None:
         return (None, "没读出视图")
     if getattr(sheet, "complete", False):
         if kind == KIND_HOUSING:
             return (KIND_HOUSING, "三视图齐全 + 指定按箱体做 → 底板+凸台+内腔+主孔")
+        if kind == KIND_AUTO:
+            looks, why = housing_signal(sheet)
+            if looks:
+                return (KIND_HOUSING, f"自动判为箱体件（{why}）→ 底板+凸台+内腔+主孔")
+            return (KIND_PLATE, "三视图齐全、没有凸台特征 → 板类（外形 extrude + 孔 subtract）")
         return (KIND_PLATE, "三视图齐全 → 板类（外形 extrude + 孔 subtract）")
     front = sheet.view("front")
     if front is None:
@@ -182,32 +192,38 @@ def classify(sheet, kind: str = KIND_PLATE) -> Tuple[Optional[str], str]:
     return (None, "视图不全且主视图没有中心线，判不出路线（需人工指定）")
 
 
-def housing_hint(sheet) -> str:
-    """看图猜「这其实是箱体件」——**只给建议，不替人做决定**。
+def housing_signal(sheet) -> Tuple[bool, str]:
+    """看图判断「这是箱体件」：返回 (是否, 依据)。
 
     判据：左视图里有大圆（凸台）+ 主视图里有横向孔环（内腔）+ 凸台直径够大
-    （≥ 俯视图短边的 40%，否则那只是板上的通孔）。三样都中才报，宁可不报。
+    （≥ 俯视图短边的 40%，否则那只是板上的通孔）。三样都中才算，宁可不判。
     """
     from . import toplan as T
 
     if sheet is None or not getattr(sheet, "complete", False):
-        return ""
+        return (False, "")
     top = sheet.view("top")
     if top is None:
-        return ""
+        return (False, "")
     try:
         hd = T.derive_housing(sheet, texts=[], text_h=0.0, height_hint=None)
     except Exception:
-        return ""
+        return (False, "")
     if hd.boss_dia <= 0 or hd.cavity_len <= 0:
-        return ""
+        return (False, "")
     ref = min(top.width, top.height)
     if ref <= 0 or hd.boss_dia < 0.4 * ref:
+        return (False, "")
+    return (True, f"左视图大圆 Φ{hd.boss_dia:.0f}、主视图内腔长 {hd.cavity_len:.0f}")
+
+
+def housing_hint(sheet) -> str:
+    """被强制按板类做、但看着像箱体时的提示（只提示，不偷偷改路线）。"""
+    looks, why = housing_signal(sheet)
+    if not looks:
         return ""
-    cands = " / ".join(f"{v:g}" for v in hd.height_candidates)
-    return (f"疑似箱体（左视图大圆 Φ{hd.boss_dia:.0f}、主视图内腔长 {hd.cavity_len:.0f}）："
-            f"要出箱体件，用参数表给 \"kind\": \"housing\" 与 height"
-            + (f"（图上候选 {cands}）" if cands else ""))
+    return (f"疑似箱体（{why}）：要出箱体件，去掉 --kind plate 即可自动判箱体"
+            f"（或用参数表指定 \"kind\": \"housing\"）")
 
 
 def load_parts(path: str) -> Dict[str, dict]:
@@ -508,9 +524,13 @@ def _make_plan(route: str, sheet, opt: BatchOptions, texts: Sequence,
         hd = T.derive_housing(sheet, texts, text_h, height_hint=opt.height)
         if hd.height <= 0:
             cands = " / ".join(f"{v:g}" for v in hd.height_candidates) or "无"
-            r.reason = f"箱体总高有歧义（图上候选：{cands}）"
-            r.hint = (f"给 --height <总高>（图上候选 {cands}），或在参数表里写 "
-                      f"\"{r.name}\": {{\"kind\": \"housing\", \"height\": <总高>}}")
+            r.reason = (f"箱体总高一个数字都没读到（候选：{cands}）")
+            r.hint = ("纯几何（--no-vlm）时读不到尺寸文字；开模型重跑，或给 --height")
+            return None
+        if hd.cavity_dia <= 0:
+            r.reason = "内腔直径只能从图上文字读到（这次没有读数）"
+            r.hint = ("--no-vlm 下拿不到内腔 Φ；开模型重跑（默认就是开的），"
+                      "或在参数表里给 kind=housing 与已读尺寸")
             return None
         for e in hd.evidence:
             r.notes.append(e)
