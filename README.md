@@ -200,6 +200,11 @@ set PY=C:\Users\Lenovo\AppData\Local\Programs\Python\Python314\python.exe
 26. **缓存只存「模型读数」，不存几何结论**：视图/环/计划是纯几何、跑得飞快，没必要缓存；
     k 与图上文字要问模型（每件十几秒），所以按「源 PDF（大小, mtime）+ 相关参数」当 key 存进
     `<件目录>/cache/`，图纸一改自动作废。缓存写不进去就当没有，不能影响出图。
+27. **密钥不进仓库**：本项目只连本地模型（无 key），但**提交前仍有一道扫描**——
+    `.gitignore` 挡掉 `.env*` / `*.key` / `*.pem` / `secrets.*` / `config.json`，
+    `.githooks/pre-commit` 再把 `ghp_` / `sk-` / `AKIA` / 私钥头 / 硬编码 `api_key=…` 拦下来。
+    启用一次即可：`git config core.hooksPath .githooks`；手动自查：`python tools/check_secrets.py --all`。
+    占位符误报就在该行写 `check-secrets: ignore`。**真密钥一旦进过提交历史，改文件没用，必须轮换。**
 
 ## 下一步 TODO（按优先级）
 

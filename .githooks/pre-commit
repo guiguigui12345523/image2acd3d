@@ -1,0 +1,31 @@
+#!/bin/sh
+# Pre-commit secret scan (enabled by `git config core.hooksPath .githooks`).
+# Blocks the commit on a hit; if python is unavailable it only warns (never
+# blocks on an environment problem).
+set -e
+
+PY=""
+for c in \
+  "C:/Users/Lenovo/AppData/Local/Programs/Python/Python314/python.exe" \
+  python python3 py
+do
+  if command -v "$c" >/dev/null 2>&1; then
+    PY="$c"
+    break
+  fi
+done
+
+if [ -z "$PY" ]; then
+  echo "[check-secrets] python not found, skipping the scan (.gitignore still applies)"
+  exit 0
+fi
+
+"$PY" tools/check_secrets.py --staged
+status=$?
+if [ "$status" -ne 0 ]; then
+  echo ""
+  echo "[check-secrets] commit blocked: the lines above look like secrets."
+  echo "  - placeholder? add the comment  check-secrets: ignore  on that line"
+  echo "  - real secret? unstage it (git restore --staged <file>) and rotate the key"
+  exit 1
+fi

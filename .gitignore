@@ -1,9 +1,16 @@
-﻿# 运行产物
+# 运行产物
 out/
 dist/
 
 # 本机配置（含模型绝对路径，不该进仓库）
 config.json
+
+# 密钥（绝不进仓库；提交前还有 .githooks/pre-commit 扫一道）
+.env
+.env.*
+*.key
+*.pem
+secrets.*
 
 # Python
 __pycache__/
