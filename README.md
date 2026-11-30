@@ -99,7 +99,7 @@ set PY=C:\Users\Lenovo\AppData\Local\Programs\Python\Python314\python.exe
 | `img3d/knowledge.py` + `kb/` | 制图规范知识库（01~07 是 2D 规范，08~11 是本项目新加的 3D 专题） |
 | `demo3d.py` | 两个零件的可运行样例：造计划 → 出图 → **按 STL 包围盒自检**（尺寸取图纸实测值） |
 | `tools/probe3d.py` | 内核 3D 能力探针（改脚本前先跑它） |
-| `samples/` | 示例图（含支座/输出轴 PDF 还原出的 PNG） |
+| `samples/` | 示例图（外部输入，来源与版权说明见 `samples/README.md`；本项目不拥有这些图纸） |
 
 > `img3d/` 里的 `plan.py` / `prompt.py` / `gui.py` / `cli.py` / `vlm.py` / `vector.py` 是**从 2D 版整包复制来的遗留**，
 > 3D 主线不用它们。下一步要么改造成 3D，要么删掉，别在里面加新逻辑。
