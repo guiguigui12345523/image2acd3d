@@ -1,12 +1,15 @@
 # img3d —— 零件图 → AutoCAD 3D 实体（DWG / STL）
 
+> **接手 / 继续开发请先读 [`AGENTS.md`](AGENTS.md)**（8 KB：现状、代码锚点、三个已知缺陷、验收命令）。
+> 本 README 偏使用者与安装；两份早期长文档已移到 [`docs/archive/`](docs/archive/README.md)。
+
 从同作者 2D 项目（`img2acd`：图片/PDF → 2D 操作步骤 → DWG）分出来的一条新线：
 **目标是把三视图零件图变成真正的 3D 实体**，软件仍是 AutoCAD。
 
 ## 现在到什么程度（2026-11-29）
 
 **两支真实零件图端到端跑通：视图识别、环抽取、三条建模分支、特征自动化、批量与模型读数均已实测**。
-交付说明见 [`交付文档.md`](交付文档.md)。
+交付说明见 [`docs/archive/交付文档.md`](docs/archive/交付文档.md)。
 
 | 零件 | 路线 | 结果 |
 | --- | --- | --- |
@@ -272,6 +275,8 @@ set PY=C:\Users\Lenovo\AppData\Local\Programs\Python\Python314\python.exe
 
 ## 相关文档
 
-- **交付说明**：`交付文档.md`——交付物清单、验收记录、系统设计、已知边界与后续建议
-- 交接材料（**新会话先看这个**）：`交接文档.md`——现状、模块地图、实测台账、坑清单、继续做什么
+- **接手开发先看**：[`AGENTS.md`](AGENTS.md)——现状、代码锚点（函数+行号）、三个已知缺陷、回归夹具与验收命令
+- 历史文档（已归档，按需查）：[`docs/archive/`](docs/archive/README.md)
+  - `docs/archive/交接文档.md`——AutoCAD 命令实测表、18 条坑清单、实测台账、当时的规划
+  - `docs/archive/交付文档.md`——交付物清单、验收记录、系统设计、已知边界与后续建议
 - 2D 版仓库：https://github.com/guiguigui12345523/img2acd

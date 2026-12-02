@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """批量：一个目录的零件图 PDF → 每件 DWG/STL + 一份 Markdown 清单。
 
-一条命令走完整条链（对应交接文档「还没做的」第 1 项）：
+一条命令走完整条链（对应 docs/archive/交接文档.md「还没做的」第 1 项；接手先看 AGENTS.md）：
 
     python -m img3d.cli3d batch "C:\\Users\\Lenovo\\Downloads\\零件图"
 
