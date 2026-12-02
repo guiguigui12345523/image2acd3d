@@ -20,6 +20,9 @@
 **默认参数下更要命**：自动比例校准读不出数时会静默回退 `k=1.0`，1:1 图直接放大 4 倍，清单状态仍写 `ok`。
 完整证据（日志、截图、机制分析）见 `..\难图测试\难图测试报告.html`，本文件只留结论和锚点。
 
+> 干净环境复跑（2026-12-02 12:07，输出在 `out/verify-zero`、`out/verify-locked`）：
+> 零参数 6 项不达标、锁比例 4 项不达标，包围盒/面数与上表逐字一致——这张表可复现，不是一次性的。
+
 ---
 
 ## 1. 读什么、别读什么
@@ -85,12 +88,13 @@ python -m img3d.cli3d batch "samples\hard" -o "out\hard" --scale 0.25 --no-cache
 :: 3) 对账：拿产物和标准答案逐项比，退出码 0 = 全过
 python tools\check_hard.py "out\hard"
 
-:: 4) 单独看中间态：先还原 DXF，再看分簇 / 闭环 / 比例
-python -m img3d.pdfcad "samples\hard\异形支架.pdf" "out\异形支架.dxf"
-python -m img3d.cli3d views "out\异形支架.dxf" --json "out\views.json"
-python -m img3d.cli3d loops "out\异形支架.dxf" --json "out\loops.json"
-python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\异形支架.dxf"   :: 要 VLM，首跑会等模型
+:: 4) 单独看中间态（batch 会把 DXF 留在产物目录里，不用自己还原）
+python -m img3d.cli3d views "out\hard\异形支架\异形支架.dxf" --json "out\views.json"
+python -m img3d.cli3d loops "out\hard\异形支架\异形支架.dxf" --json "out\loops.json"
+python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\hard\异形支架\异形支架.dxf"   :: 要 VLM，首跑会等模型
 ```
+
+想从 PDF 重新还原 DXF（改了 `pdfcad` 才需要）：`python -m img3d.pdfcad "samples\hard\异形支架.pdf" "out\异形支架.dxf"`。
 
 注意 `img3d.cli3d build` 吃的是**计划 JSON**、不是 PDF——它是链路末端，不是入口。入口只有 `batch`（以及 `plate` / `revolve` 这两个手动档）。
 常用开关：`--scale` `--no-cache` `--no-vlm` `--no-text` `--kind {auto,plate,housing}` `--thickness` `--cbore-depth` `--limit` `--no-build` `--no-stl`。
@@ -103,18 +107,29 @@ python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\异形支�
 ### 缺陷 1 · 自动比例校准会静默失败 → 模型放大 4 倍
 - 现象：`清单.md` 里 `k=1.00000`，备注一行小字，状态仍 `ok`；STL 包围盒正好是真值的 4 倍。
 - 机制：`dims.extension_span:113` 在堆叠标注（共用延长线）时配错间距（260 读成 560）；`dims.Page.crop:421` 用尺寸线断口裁数字，`24` 被切成 `2`（k=0.0208）。两个样本互相离群 → `calibrate:685` 按 `2×SPREAD_TOL` 全剔 → `k=None` → 回退默认值。
-- 验证：`python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\异形支架.dxf"`，应打出 4 个 spot 的「标注 ↔ 量得」（先按第 4 节第 4 步还原 DXF）。
-- 改的时候注意：`--scale` 显式给值时这条路径不参与，别把显式值也当成"读出来的样本"。
+- 验证：`python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\hard\异形支架\异形支架.dxf"`，实跑输出（2026-12-02 12:08）：
+
+```
+异形支架  #1 标注 260 ↔ 量得 560.00 → k=0.46429     ← 应量到 1040（k=0.25）
+          #2 标注 120 ↔ 量得 160.00 → k=0.75000
+          #3~#6 读不出数字：unknown
+          · 剔除 2 个离群样本（偏离中位数 >6%）     ← 仅有的 2 个样本被全剔，k=None
+盲板法兰  #1 标注 160 ↔ 量得 640.00 → k=0.25000     ← 这条是对的
+          #3 标注 2 ↔ 量得 96.00 → k=0.02083        ← 图上写的是 24，"4" 被裁掉
+```
+
+- 改的时候注意：① 两个样本时中位数取在两者之间，必然双双超阈值——"剔除离群"在样本数 <3 时必须跳过，否则等于把唯一的信息删光；② `--scale` 显式给值时这条路径不参与，别把显式值也当成"读出来的样本"。
 
 ### 缺陷 2 · 离得远的孔被切成独立视图 → 板类漏孔
 - 现象：支架 10 个圆只建 3 个通孔；`plan` 备注只有腰形槽那一条。
 - 机制：`views.recognize:354` 的分簇容差是图幅对角线的 3%（`TOL_RATIO:35`，本例 ≈21 mm 纸上距离），孔离轮廓远就自成一簇 → `_judge:498` 记成 `other`（conf 0.3）；而 `toplan.plate_features:493` 只读 `role="top"` 的 `ol.holes`。
-- 验证：`python -m img3d.cli3d views "out\异形支架.dxf" --json "out\views.json"`（看每个 view 的 role 和 holes），或 `--sweep` 试多档阈值看分块是否稳。
+- 验证：`python -m img3d.cli3d views "out\hard\异形支架\异形支架.dxf" --json "out\views.json"`（看每个 view 的 role 和 holes），或 `--sweep` 试多档阈值看分块是否稳。
 - 改的时候注意：分簇策略一动，`_checks:508` 的长对正/高平齐对齐断言会跟着变，必须跑一遍 `python -m unittest discover -s tests -q`。
 
 ### 缺陷 3 · 回转体只看主视图 → 左视图的孔静默丢失
-- 现象：法兰 6×Φ11 一个没建，`plan` 备注里连"孔没建"都没有。
-- 机制：`revolve` 分支只用主视图 `half_profile:84` 转一圈（`revolve_plan:284`），左视图完全不参与；同一函数 `:318-325` 在"没找到键槽/倒角"时会无条件追加一句「键槽、倒角未建」——对一张压根没有键槽的盲板法兰，这句是纯噪声，偏偏还把"孔没建"这个真问题盖住了。
+- 现象：法兰 6×Φ11 一个没建，`plan` 备注里连"孔没建"都没有。日志还会打一句「只有主视图 + 中心线 → 回转体」，**这句是假象**——见下。
+- 机制：`views` 其实认出了主视图和左视图两个（左视图 conf 0.90、512 图元，6 个 Φ11 都在里面）；但 `classify:170` 只判 `sheet.complete`（要三视图齐全），缺俯视图就直接落到 `:191` 的回转体分支，文案却写成"只有主视图"。随后 `revolve` 只用主视图 `half_profile:84` 转一圈（`revolve_plan:284`），左视图压根没进建模。同一函数 `:318-325` 还会在"没找到键槽/倒角"时无条件追加一句「键槽、倒角未建」——对一张没有键槽的盲板，这句是纯噪声，偏偏把"孔没建"这个真问题盖住了。
+- 验证：`python -m img3d.cli3d views "out\hard\盲板法兰\盲板法兰.dxf"`，能看到「左视图 640×640 512 图元 conf 0.90」——即左视图在，只是没被用。
 - 验证：`check_hard.py` 会专门把"缺孔且备注不提"标成静默降级。
 - 改的时候注意：这是**最容易修但要小心**的一处——补孔前先确认轴线（`toplan.axis_of:39`），分布圆直径要从左视图的绿色中心线圆取，不要从主视图猜。
 
