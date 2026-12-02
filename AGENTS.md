@@ -69,6 +69,9 @@ Python      C:\Users\Lenovo\AppData\Local\Programs\Python\Python314\python.exe  
 AutoCAD     C:\Program Files\Autodesk\AutoCAD 2027\accoreconsole.exe
 本地 VLM    llama-server + Qwen3VL-8B-Instruct-Q4_K_M.gguf ，http://127.0.0.1:8123
             （img3d/vlmread.py:26 ensure_server 会复用已跑的实例，别重复拉模型）
+            拉起前有显存闸门：vlm.Server.check_vram —— 剩余显存 < 需要量 85% 拦下（抛 VramError）并点名占用者，
+            85%~100% 只提示。压过闸门设 IMG2CAD_VLM_FORCE=1（旧的 IMG3D_VLM_FORCE 继续认；
+            阈值 IMG2CAD_VLM_MIN_FREE_MB，旧名 IMG3D_VLM_MIN_FREE_MB 也认）——与 2D 版同一套行为
 ```
 
 `python -m img3d.cli doctor` 可自检这三样。
@@ -100,7 +103,7 @@ python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\hard\异形
 
 注意 `img3d.cli3d build` 吃的是**计划 JSON**、不是 PDF——它是链路末端，不是入口。入口只有 `batch`（以及 `plate` / `revolve` 这两个手动档）。
 常用开关：`--scale` `--no-cache` `--no-vlm` `--no-text` `--kind {auto,plate,housing}` `--thickness` `--cbore-depth` `--limit` `--no-build` `--no-stl`。
-单测：`python -m unittest discover -s tests -q`（**134 个用例，3.8 s，纯几何，不依赖 AutoCAD 和 VLM**；本机没装 pytest，用 unittest 别多装东西）。其中 `tests/test_regress_3d.py` 的 7 个用例专钉 §5 那三条缺陷，改径向/分簇/尺寸读数前后各跑一次，数字要一模一样。
+单测：`python -m unittest discover -s tests -q`（**143 个用例，4.0 s，纯几何 + 闸门打桩，不依赖 AutoCAD / GPU / VLM**；本机没装 pytest，用 unittest 别多装东西）。其中 `tests/test_regress_3d.py` 的 7 个用例专钉 §5 那三条缺陷，改径向/分簇/尺寸读数前后各跑一次，数字要一模一样。`tests/test_vlm_vram_gate.py` 的 9 个用例用打桩锁住显存闸门的三档行为与两个环境变量名。
 
 ---
 
@@ -152,7 +155,7 @@ python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\hard\异形
 
 1. **`batch.py:69` 的 `restore_scale = 1.4111` 别动**。它把 PDF 的 1 pt 当 1.4111 mm 写进 DXF（1 pt=0.3528 mm，正好 4 倍），是整套"1:4 口径"的基准；改它等于把所有历史坐标作废。
 2. **不要让 `calibrate` 在样本不足时静默回退 1.0**。现状：k 仍会回退 1.0（单测 `test_calibration_failure_falls_back_to_1` 锁着 status=ok），但**不再静默**——`k_why` 写「校准失败」，`清单.md` 表头加「其中 N 件比例未定 ⚠」、k 列加 ⚠、逐件说明写「这件的外形尺寸不可信」。想把状态值也降级得先改那条单测，属产品口径，没定之前别动。
-3. 动 `views` 分簇 / `loops` 闭环判据 / `dims` 尺寸读数之前，先跑一次 `python -m unittest discover -s tests -q` 存基线（134 用例，应全绿）。
+3. 动 `views` 分簇 / `loops` 闭环判据 / `dims` 尺寸读数之前，先跑一次 `python -m unittest discover -s tests -q` 存基线（143 用例，应全绿）。
 4. 任何"补不出来的特征"必须写进 `plan` 备注——板类和回转体现在都做到了（腰形槽、倒角、螺纹都会点名）。
 5. 镜像/坐标：DXF 是 CAD 的 Y 轴向上，STL 导出后再对 bbox；对不上先查 `views._mirror_*:319/329`。
 
@@ -166,7 +169,7 @@ python -m img3d.cli3d calibrate "samples\hard\异形支架.pdf" "out\hard\异形
 任务：<要改的东西>。动 §5 相关代码前先看 tests\test_regress_3d.py，那是防退回的钉子。
 验收：python -m img3d.cli3d batch "samples\hard" -o "out\hard" --scale 0.25 --no-cache
       python tools\check_hard.py "out\hard"   ← 退出码 0 才算没退回去
-      python -m unittest discover -s tests -q  ← 134 个用例必须仍全绿
+      python -m unittest discover -s tests -q  ← 143 个用例必须仍全绿
 改后贴出 check_hard 的前后对比。
 ```
 
