@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -281,10 +282,79 @@ def keyway_specs(sheet: Sheet, view: View, axis: Optional[Axis], ol,
     return out, notes
 
 
+def axial_holes(sheet: Sheet, view: Optional[View]
+                ) -> Tuple[List[Tuple[float, float, float]], List[str]]:
+    """端面视图里「绕中心均布的小圆」→ 轴向孔：[(分布圆半径, 角度°, 孔径)]。
+
+    回转体只靠主视图 revolve 时，端面（左视图）里的螺栓孔会被整组丢掉
+    （缺陷 3：法兰 6×Φ11 一个没建，备注里也不提）。这里只认**一眼能认的**：
+    端面视图里 ≥2 个同半径、不在圆心、半径远小于外圆的小圆；凑不齐就当没有，不猜。
+    """
+    from . import loops as LP
+
+    notes: List[str] = []
+    if view is None:
+        return [], ["没有端面视图，轴向孔定位不了 → 未建"]
+    ol = LP.outline(sheet.geometry(view))
+    if ol.outer is None:
+        return [], ["端面视图外形没抽出来，轴向孔未建"]
+    cx = (ol.outer.bbox[0] + ol.outer.bbox[2]) / 2
+    cy = (ol.outer.bbox[1] + ol.outer.bbox[3]) / 2
+    R = 0.5 * max(ol.outer.width, ol.outer.height)
+
+    rings: List[Tuple[float, float, float]] = []        # (距中心, 角度, 孔径)
+    for lp in ol.holes:
+        c = _circle_of(lp)
+        if c is None:
+            continue
+        if c[2] <= 0 or c[2] > 0.25 * R:      # 大的同心圆是止口/台阶，不是螺栓孔
+            continue
+        d = math.hypot(c[0] - cx, c[1] - cy)
+        if d <= c[2]:                          # 圆心就在轴线上：中心孔，不是分布圆
+            continue
+        rings.append((d, math.degrees(math.atan2(c[1] - cy, c[0] - cx)), 2 * c[2]))
+    if len(rings) < 2:
+        if rings:
+            notes.append(f"端面视图只找到 {len(rings)} 个小圆孔，凑不出一圈，轴向孔未建")
+        return [], notes
+
+    rings.sort()
+    groups: List[List[Tuple[float, float, float]]] = []
+    for r in rings:
+        if groups and abs(r[0] - groups[-1][-1][0]) <= 0.04 * max(groups[-1][-1][0], 1e-9):
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+    group = max(groups, key=len)
+    if len(group) < 2:
+        return [], notes
+    rb = statistics.median([r[0] for r in group])
+    dia = statistics.median([r[2] for r in group])
+    if dia <= 0 or rb <= dia:
+        return [], notes
+
+    out: List[Tuple[float, float, float]] = []
+    for _d, ang, _dia in sorted(group, key=lambda t: t[1] % 360):
+        a360 = ang % 360.0
+        if a360 > 360.0 - 1e-6:                  # atan2(−0.0, r) → 359.9999999，归一成 0
+            a360 = 0.0
+        if any(abs(((a360 - a + 180.0) % 360.0) - 180.0) < 3.0 for _, a, _ in out):
+            continue                            # 同一个孔读到两次（内外圈）
+        out.append((rb, a360, dia))
+    notes.append(f"端面视图 {len(out)} 个均布小圆 → 轴向通孔 Φ{dia:.1f}，"
+                 f"分布圆 Φ{2 * rb:.1f}（{view.name}）")
+    return out, notes
+
+
 def revolve_plan(prof: Sequence[Sequence[float]], title: str, *,
                  notes: Optional[Sequence[str]] = None, body: str = "b1",
-                 keyways: Sequence[Keyway] = ()) -> Plan3D:
-    """半剖母线 → profile + revolve；键槽 → box + 两端圆柱（圆头）逐个 subtract。"""
+                 keyways: Sequence[Keyway] = (),
+                 holes: Sequence[Tuple[float, float, float]] = (),
+                 mention_keyway: bool = True) -> Plan3D:
+    """半剖母线 → profile + revolve；键槽 → box + 两端圆柱（圆头）逐个 subtract。
+
+    holes：轴向孔 [(分布圆半径, 角度°, 孔径)] —— 端面视图上的螺栓孔，沿轴线打通。
+    """
     if len(prof) < 3:
         raise ToPlanError("母线点数不足 3")
     length = max(p[0] for p in prof)
@@ -315,9 +385,18 @@ def revolve_plan(prof: Sequence[Sequence[float]], title: str, *,
             steps.append(Step3D(op="boolean", how="subtract", target=body, tool=f"k{i}"))
         notes.append(f"键槽 #{i}：宽 {kw.width:.1f}×长 {kw.u1 - kw.u0:.1f}×深 {kw.depth:.1f}"
                      f"（{kw.evidence}；开在 +Z 顶面）")
+    # 轴向孔：沿回转轴打通（圆柱先转 UCS 到世界 X，命令行 CYLINDER 只认当前 Z 轴）
+    for i, (rb, ang, dia) in enumerate(holes, 1):
+        a = math.radians(ang)
+        steps.append(Step3D(op="cylinder", body=f"ah{i}",
+                            corner=[-1.0, round(rb * math.cos(a), 4),
+                                    round(rb * math.sin(a), 4)],
+                            radius=round(dia / 2, 4),
+                            height=round(length + 2, 4), axis="x"))
+        steps.append(Step3D(op="boolean", how="subtract", target=body, tool=f"ah{i}"))
     # 还缺什么就写什么，不再一刀切「键槽、倒角、螺纹未建」
     missing: List[str] = []
-    if not keyways:
+    if mention_keyway and not keyways:
         missing.append("键槽")
     chamfered = (len(prof) >= 4 and abs(prof[1][0]) < 1e-9
                  and prof[1][1] < prof[2][1] - 1e-6)
@@ -330,7 +409,8 @@ def revolve_plan(prof: Sequence[Sequence[float]], title: str, *,
         category="回转体",
         summary=f"半剖轮廓 REVOLVE 360°，总长 {length:.1f}、最大直径 "
                 f"{2 * max(p[1] for p in prof):.1f}"
-                + (f" + {len(keyways)} 个键槽" if keyways else ""),
+                + (f" + {len(keyways)} 个键槽" if keyways else "")
+                + (f" + {len(holes)} 个通孔" if holes else ""),
         layers=[{"name": "OUTLINE", "color": 7}],
         steps=steps,
         notes=notes,

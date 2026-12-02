@@ -452,6 +452,37 @@ def recognize(path: str, layer: str = LAYER_OUTLINE, tol: Optional[float] = None
     for box, idxs in sorted(rest, key=lambda c: -_area(c[0])):
         views.append(View(role=ROLE_OTHER, bbox=box, segments=idxs,
                           evidence=["不符合主/俯/左投影位置（断面图、局部详图或文字）"]))
+
+    # 2') 落在某个视图方框里的「其他」块，其实是**被分簇切开的孔组**：
+    #     孔离外轮廓远时（本例 ≈ 40 mm 纸上距离 > 3% 对角线的容差）会自成一簇，
+    #     角色只好记成 other，俯视图就只剩外轮廓那几个孔（缺陷 2：10 个孔只建 3 个）。
+    #     几何上「整块落在某个视图的方框内」就是它的内部特征，并回去即可——
+    #     不动分簇阈值，长对正/高平齐的对齐断言也就不会被牵动。
+    hosts = [v for v in views if v.role in (ROLE_FRONT, ROLE_TOP, ROLE_LEFT)]
+    kept: List[View] = []
+    absorbed = 0
+    for v in views:
+        if v.role != ROLE_OTHER or not hosts:
+            kept.append(v)
+            continue
+        host = None
+        for h in hosts:
+            hb = h.bbox
+            if (v.bbox[0] >= hb[0] - 1e-6 and v.bbox[1] >= hb[1] - 1e-6
+                    and v.bbox[2] <= hb[2] + 1e-6 and v.bbox[3] <= hb[3] + 1e-6
+                    and _area(v.bbox) <= 0.25 * max(_area(hb), 1e-9)):
+                host = h
+                break
+        if host is None:
+            kept.append(v)
+            continue
+        have = set(host.segments)
+        host.segments = list(host.segments) + [i for i in v.segments if i not in have]
+        absorbed += 1
+    if absorbed:
+        sheet.notes.append(f"{absorbed} 个自成一簇的孔组并回了所在视图"
+                           "（孔离轮廓远，超出了视图分簇容差）")
+    views = kept
     views.insert(0, front)
 
     # 3) 每个视图的背景信息：中心线、剖面线、图元数

@@ -95,6 +95,7 @@ class PartResult:
     hint: str = ""
     k: Optional[float] = None
     k_why: str = ""
+    scale_trusted: bool = True          # False = 比例没定下来（回退 1.0 或样本不足）
     size: Optional[Tuple[float, float, float]] = None
     faces: int = 0
     dwg: str = ""
@@ -117,6 +118,7 @@ class PartResult:
         return {"name": self.name, "pdf": self.pdf, "route": self.route,
                 "status": self.status, "reason": self.reason, "hint": self.hint,
                 "k": None if self.k is None else round(self.k, 5), "k_why": self.k_why,
+                "scale_trusted": self.scale_trusted,
                 "size": None if self.size is None else [round(v, 2) for v in self.size],
                 "faces": self.faces, "dwg": self.dwg, "stl": self.stl,
                 "plan_json": self.plan_json, "summary": self.summary,
@@ -381,12 +383,15 @@ def build_part(pdf: str, deps: Deps, opt: BatchOptions,
                                  "trusted": cal.trusted})
         if cal is None or getattr(cal, "k", None) is None:
             k = 1.0
-            k_why = (f"校准出错（{err}）→ DXF 原单位" if err
-                     else "校准失败（一处尺寸都没读准）→ DXF 原单位")
+            k_why = (f"比例未定（校准出错：{err}）→ 先按 DXF 原单位出图，尺寸别信" if err
+                     else "比例未定（校准失败：一处尺寸都没读准）→ 先按 DXF 原单位出图，尺寸别信")
+            r.scale_trusted = False
         else:
             k = float(cal.k)
+            trusted = bool(getattr(cal, "trusted", True))
             k_why = (f"自动校准（{cal.n} 样本，离散 {cal.spread:.2%}"
-                     f"{'' if cal.trusted else '，样本不足'}）")
+                     f"{'' if trusted else '，样本不足'}）")
+            r.scale_trusted = trusted
     r.k, r.k_why = k, k_why
     say(f"  比例：k={k:.5f}（{k_why}）")
 
@@ -507,7 +512,20 @@ def _make_plan(route: str, sheet, opt: BatchOptions, texts: Sequence,
                 notes.append(f"两端各补 {pad[0]:.2f}/{pad[1]:.2f}（倒角线没并进环，按视图总长补齐）")
         keyways, kw_notes = T.keyway_specs(sheet, view, axis, ol, prof, pad)
         notes += kw_notes
-        return T.revolve_plan(prof, r.name, notes=notes, keyways=keyways)
+        # 端面视图上的均布孔（法兰/盘类）：主视图那条母线里没有孔的信息，只能从端面取
+        face = sheet.view("left") or sheet.view("top")
+        holes, hole_notes = T.axial_holes(sheet, face)
+        length = max(p[0] for p in prof)
+        max_dia = 2 * max(p[1] for p in prof)
+        if holes and length > 0.5 * max_dia:
+            notes.append(f"端面上的 {len(holes)} 个小圆没当螺栓孔建——这件长 {length:.1f}、"
+                         f"最大直径 {max_dia:.1f}，像轴类，端面小圆更可能是倒角或中心孔")
+            holes = []
+        notes += hole_notes
+        # 只有主视图里真的出现非圆内环（键槽候选）时才提「键槽未建」，别拿废话盖住真问题
+        has_internal = any(getattr(h, "radius", None) is None for h in ol.holes)
+        return T.revolve_plan(prof, r.name, notes=notes, keyways=keyways,
+                              holes=holes, mention_keyway=has_internal)
 
     # 板类 / 箱体
     pf = T.plate_features(sheet, role="top", thickness=opt.thickness)
@@ -581,17 +599,22 @@ def write_markdown(results: Sequence[PartResult], path: str, root: str = "",
     n_ok = sum(1 for r in results if r.status == STATUS_OK)
     n_skip = sum(1 for r in results if r.status == STATUS_SKIP)
     n_fail = sum(1 for r in results if r.status == STATUS_FAIL)
+    n_warn = sum(1 for r in results if not r.scale_trusted)
     lines = [f"# 批量出图清单（{time.strftime('%Y-%m-%d %H:%M')}）", ""]
     if root:
         lines.append(f"目录：`{os.path.abspath(root)}`")
     head = f"共 {len(results)} 件：成功 {n_ok} / 跳过 {n_skip} / 失败 {n_fail}"
     if elapsed is not None:
         head += f"（用时 {elapsed:.1f}s）"
+    if n_warn:
+        head += f"；其中 {n_warn} 件比例未定 ⚠（外形尺寸不可信，见逐件说明）"
     lines.append(head)
     lines += ["", "| 零件 | 路线 | 比例 k | 外形（STL 包围盒） | 面数 | 状态 | 建议 |",
               "| --- | --- | --- | --- | --- | --- | --- |"]
     for r in results:
         k = "—" if r.k is None else f"{r.k:.5f}"
+        if not r.scale_trusted:
+            k += " ⚠"
         hint = (r.hint or "—").replace("|", "\\|")
         lines.append(f"| {r.name} | {r.route or '—'} | {k} | {r.size_text()} | "
                      f"{r.faces or '—'} | {r.status} | {hint} |")
@@ -609,6 +632,9 @@ def write_markdown(results: Sequence[PartResult], path: str, root: str = "",
             bits = []
             if r.k_why:
                 bits.append(f"比例：{r.k_why}")
+            if not r.scale_trusted:
+                bits.append("⚠ 比例未定：这件的外形尺寸不可信——先给 --scale，"
+                            "或等图上尺寸能读准了再出图")
             if r.summary:
                 bits.append(f"计划：{r.summary}")
             if r.reason:
